@@ -2,16 +2,24 @@
 # See LICENSE file for licensing details.
 
 import json
+import logging
 from dataclasses import replace
 
+import pytest
 from ops.testing import Container, Context, Relation, State
 
 from charm import PolarisK8sCharm
+from core.constants import S3_CATALOG_RELATION_NAME
 
 PUBLISHED_FIELDS = ["endpoint", "bucket", "path", "region"]
 CERTIFICATE = """-----BEGIN CERTIFICATE-----
 MIIBtest-certificate
 -----END CERTIFICATE-----"""
+
+
+def _error_logs(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the error messages logged during the test."""
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 def _published_secret_content(state: State) -> dict[str, str] | None:
@@ -152,6 +160,36 @@ def test_s3_catalog_new_client_without_object_storage_gets_nothing(
     assert _published_secret_content(out) is None
 
 
+def test_s3_catalog_publishes_to_all_clients_when_object_storage_arrives(
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_container: Container,
+    console_container: Container,
+    s3_relation: Relation,
+    s3_catalog_relation: Relation,
+) -> None:
+    # Given
+    other_client = Relation(
+        endpoint=S3_CATALOG_RELATION_NAME,
+        interface="s3",
+        remote_app_name="other-client",
+        remote_app_data=dict(s3_catalog_relation.remote_app_data),
+    )
+    state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[s3_relation, s3_catalog_relation, other_client],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.relation_changed(s3_relation), state)
+
+    # Then
+    for client in (s3_catalog_relation, other_client):
+        data = out.get_relation(client.id).local_app_data
+        assert data["bucket"] == "my-bucket"
+        assert any(field.startswith("secret-") for field in data)
+
+
 def test_s3_catalog_skips_client_not_initialised(
     polaris_context: Context[PolarisK8sCharm],
     polaris_container: Container,
@@ -160,19 +198,23 @@ def test_s3_catalog_skips_client_not_initialised(
     s3_catalog_relation: Relation,
 ) -> None:
     # Given
-    s3_catalog_relation = replace(s3_catalog_relation, remote_app_data={})
+    uninitialised_client = Relation(
+        endpoint=S3_CATALOG_RELATION_NAME, interface="s3", remote_app_name="other-client"
+    )
     state = State(
         leader=True,
         containers=[polaris_container, console_container],
-        relations=[s3_relation, s3_catalog_relation],
+        relations=[s3_relation, uninitialised_client, s3_catalog_relation],
     )
 
     # When
-    out = polaris_context.run(polaris_context.on.relation_changed(s3_relation), state)
+    out = polaris_context.run(polaris_context.on.relation_changed(s3_catalog_relation), state)
 
     # Then
-    data = out.get_relation(s3_catalog_relation.id).local_app_data
+    data = out.get_relation(uninitialised_client.id).local_app_data
     assert not any(field in data for field in PUBLISHED_FIELDS)
+    assert out.get_relation(s3_catalog_relation.id).local_app_data["bucket"] == "my-bucket"
+    assert not out.deferred
 
 
 def test_s3_catalog_republishes_when_object_storage_changes(
