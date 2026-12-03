@@ -160,4 +160,8 @@ def s3_catalog_relation() -> Relation:
         endpoint=S3_CATALOG_RELATION_NAME,
         interface="s3",
         remote_app_name="client",
+        remote_app_data={
+            "version": "1",
+            "requested-secrets": '["access-key", "secret-key"]',
+        },
     )
