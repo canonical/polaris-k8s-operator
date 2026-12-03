@@ -98,3 +98,7 @@ provides:
     interface: prometheus_scrape
     limit: 1
     optional: true
+  
+  s3-catalog:
+    interface: s3
+    optional: true

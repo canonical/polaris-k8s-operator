@@ -24,7 +24,7 @@ from core.constants import (
     OAUTH_RELATION_NAME,
     PEERS_RELATION_NAME,
     RECEIVE_CERTS_RELATION_NAME,
-    S3_RELATION_NAME,
+    S3_REQUIRER_RELATION_NAME,
     STATUS_RELATION_NAME,
     TLS_RELATION_NAME,
 )
@@ -178,7 +178,7 @@ class Context(ops.Object, WithLogging, StatusesStateProtocol):
     @property
     def s3_relation(self) -> ops.model.Relation | None:
         """Get the s3 relation."""
-        return self.model.get_relation(S3_RELATION_NAME)
+        return self.model.get_relation(S3_REQUIRER_RELATION_NAME)
 
     @property
     def s3(self) -> S3Storage:
