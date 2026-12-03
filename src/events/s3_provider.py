@@ -20,7 +20,7 @@ S3_CATALOG_SECRET_FIELDS = ["access-key", "secret-key"]
 
 
 class S3ProviderEvents(ops.Object, WithLogging):
-    """Publish Polaris' object storage connection info to client applications (direct mode)."""
+    """Class implementing S3 provider-side Integration event hooks."""
 
     def __init__(self, charm: ops.CharmBase, context: Context) -> None:
         super().__init__(charm, "s3-provider")
@@ -43,11 +43,12 @@ class S3ProviderEvents(ops.Object, WithLogging):
     def reconcile(self, event: ops.EventBase | None = None) -> None:
         """Publish or wipe the object storage info for every client relation."""
         if not self.charm.unit.is_leader():
+            self.logger.info("Not leader, skipping S3 client relations")
             return
 
         for relation in self.s3_provider.relations:
             if not self.s3_provider.is_protocol_ready(relation):
-                self.logger.debug("Relation %s not initialised by the client yet", relation.id)
+                self.logger.info("S3 client relation %s not initialised", relation.id)
                 continue
             try:
                 if self.context.s3.ready:
@@ -59,7 +60,6 @@ class S3ProviderEvents(ops.Object, WithLogging):
                 self.logger.warning("Premature data access on relation %s, deferring", relation.id)
                 if event:
                     event.defer()
-                return
 
     def _connection_info(self) -> dict[str, Any]:
         """Return Polaris' own object storage info as published to clients."""
@@ -83,13 +83,15 @@ class S3ProviderEvents(ops.Object, WithLogging):
         self.s3_provider.set_storage_connection_info(relation.id, data)  # type: ignore[arg-type]
 
     def _clear(self, relation: ops.Relation) -> None:
-        """Wipe the object storage info previously published to a client.
-
-        New clients are left untouched.
-        """
+        """Remove the S3 connection info previously published to a client relation."""
+        # New clients never received anything: leave the relation stale.
         if not self.s3_provider.fetch_my_relation_field(relation.id, "bucket"):
+            self.logger.info("Object storage relation not ready, nothing to publish")
             return
 
+        self.logger.info(
+            "Object storage relation gone, removing S3 info from relation %s", relation.id
+        )
         plain_fields = [f for f in self._connection_info() if f not in S3_CATALOG_SECRET_FIELDS]
         # Two separate calls: the lib skips the secret removal when mixed with plain fields.
         self.s3_provider.delete_relation_data(relation.id, S3_CATALOG_SECRET_FIELDS)
