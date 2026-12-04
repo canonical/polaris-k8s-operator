@@ -70,7 +70,7 @@ def test_integrate_metastore(juju: jubilant.Juju, metastore: SingleVariantCharmV
     logger.info("Waiting for metastore app to be active...")
     juju.wait(lambda status: jubilant.all_active(status, metastore.app), delay=15)
 
-    juju.integrate(APP_NAME, metastore.app)
+    juju.integrate(f"{APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for polaris to be active...")
     juju.wait(jubilant.all_active, delay=15)
 
@@ -87,11 +87,11 @@ def test_remove_integration_re_integrate_metastore(
     juju: jubilant.Juju, metastore: SingleVariantCharmVersion
 ) -> None:
     """Integrate polaris with its metastore."""
-    juju.remove_relation(APP_NAME, metastore.app)
+    juju.remove_relation(f"{APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for polaris to be blocked...")
     juju.wait(lambda status: jubilant.all_blocked(status, APP_NAME), delay=15)
 
-    juju.integrate(APP_NAME, metastore.app)
+    juju.integrate(f"{APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for polaris to be active...")
     juju.wait(jubilant.all_active, delay=15)
 
@@ -116,7 +116,7 @@ def test_update_admin_password_while_metastore_detached(
     juju: jubilant.Juju, metastore: SingleVariantCharmVersion
 ) -> None:
     """Update the admin password while the metastore relation is broken."""
-    juju.remove_relation(APP_NAME, metastore.app)
+    juju.remove_relation(f"{APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for polaris to be blocked...")
     juju.wait(lambda status: jubilant.all_blocked(status, APP_NAME), delay=15)
 
@@ -124,7 +124,7 @@ def test_update_admin_password_while_metastore_detached(
     juju.update_secret(SECRET_NAME, {f"{ROOT_PRINCIPAL_ID}": UPDATED_TEST_PASSWORD})
     juju.wait(lambda status: jubilant.all_blocked(status, APP_NAME), delay=15)
 
-    juju.integrate(APP_NAME, metastore.app)
+    juju.integrate(f"{APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for polaris to be active...")
     juju.wait(jubilant.all_active, delay=15)
 
@@ -184,7 +184,7 @@ def test_deploy_new_instance_with_existing_metastore(
     juju.grant_secret(secret_uri, RESTORED_APP_NAME)
 
     juju.integrate(RESTORED_APP_NAME, s3.app)
-    juju.integrate(RESTORED_APP_NAME, metastore.app)
+    juju.integrate(f"{RESTORED_APP_NAME}:metastore", metastore.app)
     logger.info("Waiting for the new polaris instance to be active...")
     # The full credential reconciliation runs on the next update-status event.
     juju.wait(lambda status: jubilant.all_active(status, RESTORED_APP_NAME), delay=15, timeout=900)

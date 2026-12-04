@@ -78,7 +78,7 @@ def test_deploy(
     juju.wait(lambda status: jubilant.all_active(status, s3.app, metastore.app), delay=15)
 
     juju.integrate(APP_NAME, s3.app)
-    juju.integrate(APP_NAME, metastore.app)
+    juju.integrate(f"{APP_NAME}:metastore", metastore.app)
 
     logger.info("Waiting for all applications to be active...")
     juju.wait(jubilant.all_active, delay=15)
