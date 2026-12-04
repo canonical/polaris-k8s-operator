@@ -51,7 +51,7 @@ This structure was motivated by our opinionated approach to creating an operator
 This repository follows the "charm pattern" commonly found in Data Platform and Analytics code bases.
 This convention defines at least three tiers:
 
-- Event handlers (under `src/events/`) registers the actual Juju events the charm is reacting to at the granularity of our choosing. It is usually set to a per-domain segmentation: for instance we have `events/s3.py` handling all the events related to the integration with the `s3-integration`, but a new event handler could really be about anything. They also handle the databag writes and the charm statuses.
+- Event handlers (under `src/events/`) registers the actual Juju events the charm is reacting to at the granularity of our choosing. It is usually set to a per-domain segmentation: for instance we have `events/s3_requirer.py` handling all the events related to the integration with the `s3-integration`, and `events/s3_provider.py` shares that storage with clients over `s3-catalog` but a new event handler could really be about anything. They also handle the databag writes and the charm statuses.
 - Managers (under `src/managers`) contains the actual logic for each domain. For instance, `managers/tls.py` contains the logic to build a certificate signing request for the integration with a certificate provider charm.
 - Workloads (under `src/core/workloads`) take care of managing the containers state: writing configuration file, updating pebble layers and restarting the services.
 

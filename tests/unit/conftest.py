@@ -19,7 +19,8 @@ from core.constants import (
     POLARIS_CONTAINER_NAME,
     POLARIS_SERVICE_NAME,
     POLARIS_TRUSTSTORE,
-    S3_RELATION_NAME,
+    S3_CATALOG_RELATION_NAME,
+    S3_REQUIRER_RELATION_NAME,
     TLS_RELATION_NAME,
     WORKLOAD_GROUP,
     WORKLOAD_USER,
@@ -137,7 +138,7 @@ def metastore_relation() -> Relation:
 @pytest.fixture
 def s3_relation():
     return Relation(
-        endpoint=S3_RELATION_NAME,
+        endpoint=S3_REQUIRER_RELATION_NAME,
         interface="s3",
         remote_app_name="s3-integrator",
         local_app_data={"bucket": "catalog"},
@@ -149,5 +150,18 @@ def s3_relation():
             "path": "spark-events",
             "secret-key": "secret-key",
             "region": "us-east-1",
+        },
+    )
+
+
+@pytest.fixture
+def s3_catalog_relation() -> Relation:
+    return Relation(
+        endpoint=S3_CATALOG_RELATION_NAME,
+        interface="s3",
+        remote_app_name="client",
+        remote_app_data={
+            "version": "1",
+            "requested-secrets": '["access-key", "secret-key"]',
         },
     )

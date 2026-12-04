@@ -34,7 +34,8 @@ from events.ingress import IngressEvents
 from events.metastore import MetastoreEvents
 from events.oauth import OAuthEvents
 from events.polaris import CharmStatuses, PolarisEvents
-from events.s3 import S3Events
+from events.s3_provider import S3ProviderEvents
+from events.s3_requirer import S3RequirerEvents
 from events.tls import TLSEvents
 from protocols import CharmWithReconcile, CharmWithStatus
 
@@ -88,7 +89,10 @@ class PolarisK8sCharm(ops.CharmBase):
             self, self.context, self.polaris_workload, self.console_workload
         )
         self.metastore_events = MetastoreEvents(self, self.context, self.polaris_workload)
-        self.s3_events = S3Events(cast(CharmWithStatus, self), self.context, self.polaris_workload)
+        self.s3_requirer_events = S3RequirerEvents(
+            cast(CharmWithStatus, self), self.context, self.polaris_workload
+        )
+        self.s3_provider_events = S3ProviderEvents(self, self.context)
         self.tls_events = TLSEvents(
             cast(CharmWithReconcile, self), self.context, self.console_workload
         )
@@ -108,7 +112,7 @@ class PolarisK8sCharm(ops.CharmBase):
             self,
             self.polaris_events,
             self.metastore_events,
-            self.s3_events,
+            self.s3_requirer_events,
             self.tls_events,
             self.oauth_events,
             self.polaris_workload_status,

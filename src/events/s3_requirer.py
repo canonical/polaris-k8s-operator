@@ -1,7 +1,7 @@
 # Copyright 2026 Canonical Ltd.
 # See LICENSE file for licensing details.
 
-"""S3 Integration related event handlers."""
+"""S3 requirer-side Integration related event handlers."""
 
 import ops
 from data_platform_helpers.advanced_statuses.models import StatusObject
@@ -13,7 +13,11 @@ from object_storage import (
     StorageConnectionInfoGoneEvent,
 )
 
-from core.constants import OBJECT_STORAGE_CERTIFICATE, POLARIS_CONTAINER_NAME, S3_RELATION_NAME
+from core.constants import (
+    OBJECT_STORAGE_CERTIFICATE,
+    POLARIS_CONTAINER_NAME,
+    S3_REQUIRER_RELATION_NAME,
+)
 from core.context import Context
 from core.logging import WithLogging
 from core.workload.polaris import PolarisWorkload
@@ -49,22 +53,22 @@ class _ObjectStorageStatuses:
 ObjectStorageStatuses = _ObjectStorageStatuses()
 
 
-class S3Events(ops.Object, WithLogging, ManagerStatusProtocol):
-    """Class implementing S3 Integration event hooks."""
+class S3RequirerEvents(ops.Object, WithLogging, ManagerStatusProtocol):
+    """Class implementing S3 requirer-side Integration event hooks."""
 
     def __init__(
         self, charm: CharmWithStatus, context: Context, polaris_workload: PolarisWorkload
     ) -> None:
-        super().__init__(charm, "s3")
+        super().__init__(charm, "s3-requirer")
 
-        self.name = "s3"
+        self.name = "s3-requirer"
         self.state = context
 
         self.charm = charm
         self.context = context
         self.workload = polaris_workload
 
-        self.s3_requirer = S3Requirer(self.charm, S3_RELATION_NAME)
+        self.s3_requirer = S3Requirer(self.charm, S3_REQUIRER_RELATION_NAME)
         self.context._s3_requirer = self.s3_requirer
         self.polaris_manager = PolarisManager(
             self.context, self.workload, self.charm.unit.is_leader()
@@ -110,6 +114,7 @@ class S3Events(ops.Object, WithLogging, ManagerStatusProtocol):
     def _on_s3_credential_changed(self, event: StorageConnectionInfoChangedEvent) -> None:
         """Handle the `StorageConnectionInfoChangedEvent` event from S3 integrator."""
         self.reconcile(event)
+        self.charm.reconcile("s3_provider_events")
 
     def _on_polaris_pebble_ready(self, event: ops.EventBase) -> None:
         """Handle the Polaris Pebble ready event."""
@@ -123,6 +128,7 @@ class S3Events(ops.Object, WithLogging, ManagerStatusProtocol):
             OBJECT_STORAGE_CERTIFICATE,
         )
         self.reconcile(event)
+        self.charm.reconcile("s3_provider_events")
 
     def get_statuses(self, scope: Scope, recompute: bool = False) -> list[StatusObject]:
         """Return the list of statuses for this component."""
