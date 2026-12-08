@@ -33,6 +33,22 @@ class S3ProviderEvents(ops.Object, WithLogging):
             self.s3_provider.on.storage_connection_info_requested,
             self._on_storage_connection_info_requested,
         )
+        self.framework.observe(
+            self.charm.on[S3_CATALOG_RELATION_NAME].relation_broken,
+            self._on_s3_catalog_relation_broken,
+        )
+
+    def _on_s3_catalog_relation_broken(self, event: ops.RelationBrokenEvent) -> None:
+        """Handle the `relation-broken` event of a client on `s3-catalog`."""
+        if not self.charm.unit.is_leader():
+            return
+
+        # New clients never received anything, so there is no secret to remove.
+        if not self.s3_provider.fetch_my_relation_field(event.relation.id, "bucket"):
+            return
+
+        self.logger.info("Removing the S3 secret of relation %s", event.relation.id)
+        self.s3_provider.delete_relation_data(event.relation.id, S3_CATALOG_SECRET_FIELDS)
 
     def _on_storage_connection_info_requested(
         self, event: StorageConnectionInfoRequestedEvent

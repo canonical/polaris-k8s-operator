@@ -283,3 +283,31 @@ def test_s3_catalog_wipes_existing_client_when_object_storage_is_gone(
     assert not any(field in data for field in PUBLISHED_FIELDS)
     assert not any(field.startswith("secret-") for field in data)
     assert _published_secret_content(out) is None
+
+
+def test_s3_catalog_removes_client_secret_when_relation_is_removed(
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_container: Container,
+    console_container: Container,
+    s3_relation: Relation,
+    s3_catalog_relation: Relation,
+) -> None:
+    # Given
+    state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[s3_relation, s3_catalog_relation],
+    )
+    published = polaris_context.run(
+        polaris_context.on.relation_changed(s3_catalog_relation), state
+    )
+    assert _published_secret_content(published) is not None
+
+    # When
+    out = polaris_context.run(
+        polaris_context.on.relation_broken(published.get_relation(s3_catalog_relation.id)),
+        published,
+    )
+
+    # Then
+    assert _published_secret_content(out) is None
