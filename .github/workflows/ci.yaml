@@ -52,12 +52,21 @@ jobs:
       cache: false
     cache-mode: none
 
+  build-client:
+    name: Build client charm
+    uses: canonical/data-platform-workflows/.github/workflows/build_charm.yaml@3e06c25ea6d5922a25a96d0c7b6a3c7522e65c9a # v54.0.0
+    with:
+      path-to-charm-directory: tests/integration/client-charm
+      cache: false
+    cache-mode: none
+
   integration-test:
     name: Integration tests
     needs:
       - lint
       - unit-tests
       - build
+      - build-client
     uses: ./.github/workflows/integration-tests.yaml
     with:
       artifact-prefix: ${{ needs.build.outputs.artifact-prefix }}
