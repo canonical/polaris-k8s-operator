@@ -3,11 +3,12 @@
 
 """S3 provider-side event handlers (Polaris sharing its object storage with clients)."""
 
-from typing import Any
+from typing import cast
 
 import ops
 from object_storage import (
     PrematureDataAccessError,
+    S3Info,
     S3Provider,
     StorageConnectionInfoRequestedEvent,
 )
@@ -77,24 +78,16 @@ class S3ProviderEvents(ops.Object, WithLogging):
                 if event:
                     event.defer()
 
-    def _connection_info(self) -> dict[str, Any]:
-        """Return Polaris' own object storage info as published to clients."""
-        s3 = self.context.s3
-        return {
-            "endpoint": s3.endpoint,
-            "bucket": s3.bucket,
-            "path": s3.path,
-            "region": s3.region,
-            "s3-uri-style": s3.uri_style,
-            # Empty values must be "" and not [] as Juju databags only accept strings.
-            "tls-ca-chain": s3.tls_ca_chain or "",
-            "access-key": s3.access_key,
-            "secret-key": s3.secret_key,
-        }
-
     def _publish(self, relation: ops.Relation) -> None:
         """Publish Polaris' own object storage info, ignoring any client bucket/path request."""
-        data = self._connection_info()
+        data = cast(
+            S3Info,
+            {
+                key: value if key == "tls-ca-chain" else str(value)
+                for key, value in self.context.s3.info.items()
+                if key in S3Info.__annotations__
+            },
+        )
         # The lib annotates relation_id as str but looks the relation up by int id.
         self.s3_provider.set_storage_connection_info(relation.id, data)  # type: ignore[arg-type]
 
@@ -108,7 +101,7 @@ class S3ProviderEvents(ops.Object, WithLogging):
         self.logger.info(
             "Object storage relation gone, removing S3 info from relation %s", relation.id
         )
-        plain_fields = [f for f in self._connection_info() if f not in S3_CATALOG_SECRET_FIELDS]
+        plain_fields = [f for f in S3Info.__annotations__ if f not in S3_CATALOG_SECRET_FIELDS]
         # Two separate calls: the lib skips the secret removal when mixed with plain fields.
         self.s3_provider.delete_relation_data(relation.id, S3_CATALOG_SECRET_FIELDS)
         self.s3_provider.delete_relation_data(relation.id, plain_fields)

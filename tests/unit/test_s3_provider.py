@@ -49,15 +49,16 @@ def test_s3_catalog_publishes_polaris_object_storage(
 
     # Then
     data = out.get_relation(s3_catalog_relation.id).local_app_data
-    assert data["endpoint"] == "https://s3.endpoint"
-    assert data["bucket"] == "my-bucket"
-    assert data["path"] == "spark-events"
-    assert data["region"] == "us-east-1"
+    s3_relation_info = s3_relation.remote_app_data
+    assert data["endpoint"] == s3_relation_info["endpoint"]
+    assert data["bucket"] == s3_relation_info["bucket"]
+    assert data["path"] == s3_relation_info["path"]
+    assert data["region"] == s3_relation_info["region"]
     assert "access-key" not in data
     assert "secret-key" not in data
     assert _published_secret_content(out) == {
-        "access-key": "access-key",
-        "secret-key": "secret-key",
+        "access-key": s3_relation_info["access-key"],
+        "secret-key": s3_relation_info["secret-key"],
     }
 
 
@@ -85,8 +86,8 @@ def test_s3_catalog_ignores_client_bucket_request(
 
     # Then
     data = out.get_relation(s3_catalog_relation.id).local_app_data
-    assert data["bucket"] == "my-bucket"
-    assert data["path"] == "spark-events"
+    assert data["bucket"] == s3_relation.remote_app_data["bucket"]
+    assert data["path"] == s3_relation.remote_app_data["path"]
 
 
 def test_s3_catalog_forwards_tls_ca_chain(
@@ -99,7 +100,8 @@ def test_s3_catalog_forwards_tls_ca_chain(
     # Given
     s3_relation = replace(
         s3_relation,
-        remote_app_data=dict(s3_relation.remote_app_data) | {"tls-ca-chain": CERTIFICATE},
+        remote_app_data=dict(s3_relation.remote_app_data)
+        | {"tls-ca-chain": json.dumps([CERTIFICATE])},
     )
     state = State(
         leader=True,
@@ -112,7 +114,7 @@ def test_s3_catalog_forwards_tls_ca_chain(
 
     # Then
     data = out.get_relation(s3_catalog_relation.id).local_app_data
-    assert json.loads(data["tls-ca-chain"]) == [CERTIFICATE]
+    assert data["tls-ca-chain"] == s3_relation.remote_app_data["tls-ca-chain"]
 
 
 def test_s3_catalog_non_leader_publishes_nothing(
@@ -186,7 +188,7 @@ def test_s3_catalog_publishes_to_all_clients_when_object_storage_arrives(
     # Then
     for client in (s3_catalog_relation, other_client):
         data = out.get_relation(client.id).local_app_data
-        assert data["bucket"] == "my-bucket"
+        assert data["bucket"] == s3_relation.remote_app_data["bucket"]
         assert any(field.startswith("secret-") for field in data)
 
 
@@ -212,8 +214,9 @@ def test_s3_catalog_skips_client_not_initialised(
 
     # Then
     data = out.get_relation(uninitialised_client.id).local_app_data
+    published = out.get_relation(s3_catalog_relation.id).local_app_data
     assert not any(field in data for field in PUBLISHED_FIELDS)
-    assert out.get_relation(s3_catalog_relation.id).local_app_data["bucket"] == "my-bucket"
+    assert published["bucket"] == s3_relation.remote_app_data["bucket"]
     assert not out.deferred
 
 
