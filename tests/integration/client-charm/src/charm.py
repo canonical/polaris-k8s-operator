@@ -37,14 +37,15 @@ class ClientCharm(ops.CharmBase):
         if not self.model.get_relation(S3_RELATION_NAME):
             event.add_status(ops.BlockedStatus("Missing s3-credentials relation"))
             return
-        if missing := self._missing_s3_fields(self._s3_info()):
+        info = self.s3_requirer.get_storage_connection_info()
+        if missing := self._missing_s3_fields(info):
             event.add_status(ops.WaitingStatus(f"Waiting for S3 info: {', '.join(missing)}"))
             return
         event.add_status(ops.ActiveStatus())
 
     def _on_test_s3_action(self, event: ops.ActionEvent) -> None:
         """Handle the `test-s3` action."""
-        info = self._s3_info()
+        info = self.s3_requirer.get_storage_connection_info()
         if missing := self._missing_s3_fields(info):
             event.fail(f"Missing S3 connection info: {', '.join(missing)}")
             return
@@ -77,10 +78,6 @@ class ClientCharm(ops.CharmBase):
         event.set_results(
             {"bucket": bucket, "key": key, "listed": str(key in listed_keys), "content": body}
         )
-
-    def _s3_info(self) -> dict[str, Any]:
-        """Return the connection info found in the s3 relation."""
-        return self.s3_requirer.get_storage_connection_info()
 
     @staticmethod
     def _missing_s3_fields(info: dict[str, Any]) -> list[str]:
