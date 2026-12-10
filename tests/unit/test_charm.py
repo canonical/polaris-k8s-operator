@@ -15,6 +15,7 @@ from ops.testing import Container, Context, Mount, PeerRelation, Relation, Secre
 from charm import PolarisK8sCharm
 from core.constants import (
     ADDITIONAL_CA_CERTIFICATE,
+    CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX,
     CONSOLE_PORT,
     CONSOLE_TLS_CERTIFICATE,
     CONSOLE_TLS_PORT,
@@ -45,6 +46,9 @@ USER_PASSWORD = "supers3cr3t"
 UPDATED_USER_PASSWORD = "s3cr3t"
 INTERNAL_SYSTEM_USER_SECRET_LABEL = (
     f"{PEERS_RELATION_NAME}.polaris-k8s.app.{SYSTEM_USER_SECRET_LABEL_SUFFIX}"
+)
+CHARM_ADMIN_KEY_SECRET_LABEL = (
+    f"{PEERS_RELATION_NAME}.polaris-k8s.app.{CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX}"
 )
 CERTIFICATE_1 = """-----BEGIN CERTIFICATE-----
 MIIBtest-certificate-1
@@ -280,7 +284,7 @@ def test_bare_leader_deployment_writes_config_with_random_password(
     assert relation.local_app_data.get("shared-key")
     # Note: we do not really care about the actual number, what matters is that
     # it changes so that non-leader units get notified to check the secret.
-    assert relation.local_app_data.get("epoch") == "2"
+    assert relation.local_app_data.get("epoch") == "3"
 
 
 def test_config_changed_uses_configured_system_user_secret(
@@ -315,7 +319,7 @@ def test_config_changed_uses_configured_system_user_secret(
     assert out.get_secret(id=USER_SECRET_ID).label == SYSTEM_USER_SECRET_LABEL
 
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "2"
+    assert relation.local_app_data.get("epoch") == "3"
 
 
 def test_config_changed_switches_from_random_password_to_user_secret(
@@ -369,7 +373,7 @@ def test_config_changed_switches_from_random_password_to_user_secret(
     assert f"polaris.bootstrap.credentials=POLARIS,{ROOT_PRINCIPAL_ID},{USER_PASSWORD}" in config
 
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "3"
+    assert relation.local_app_data.get("epoch") == "4"
 
 
 def test_secret_changed_updates_leader_config_and_epoch(
@@ -421,7 +425,7 @@ def test_secret_changed_updates_leader_config_and_epoch(
     )
 
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "2"
+    assert relation.local_app_data.get("epoch") == "3"
 
 
 def test_secret_changed_applies_password_update_after_bootstrap(
@@ -520,7 +524,7 @@ def test_config_changed_applies_password_update_after_bootstrap(
     assert len(out.deferred) == 0
 
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "3"
+    assert relation.local_app_data.get("epoch") == "4"
     assert relation.local_app_data.get("metastore-bootstrapped") == "true"
 
 
@@ -585,7 +589,7 @@ def test_failed_password_rotation_keeps_state_and_is_retried_on_next_event(
     # Then
     assert patched_creds_rotation_retry.called
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "3"
+    assert relation.local_app_data.get("epoch") == "4"
     config = (tmp_path / Path(POLARIS_APPLICATION_PROPERTIES).name).read_text()
     assert (
         f"polaris.bootstrap.credentials=POLARIS,{ROOT_PRINCIPAL_ID},{UPDATED_USER_PASSWORD}"
@@ -646,7 +650,7 @@ def test_pending_password_rotation_is_deferred_when_bootstrap_fails(
     assert out.deferred[0].name == "config_changed"
     assert out.deferred[0].observer == "_on_update"
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "2"
+    assert relation.local_app_data.get("epoch") == "3"
     assert not relation.local_app_data.get("metastore-bootstrapped")
     assert (
         out.unit_status.message == CharmStatuses.PENDING_ROOT_PRINCIPAL_CREDENTIALS_UPDATE.message

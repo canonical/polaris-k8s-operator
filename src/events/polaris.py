@@ -285,6 +285,20 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
         if cluster.shared_key != shared_key:
             cluster.set_shared_key(shared_key)
 
+    def _ensure_charm_admin_key(self) -> None:
+        """Ensure the leader-owned private key for signing the charm's JWTs with is set."""
+        if not self.charm.unit.is_leader():
+            return
+
+        cluster = self.context.cluster
+        if cluster.charm_admin_private_key:
+            return
+
+        self.logger.info("Generating the charm admin key pair")
+        cluster.set_charm_admin_private_key(self.polaris_manager.generate_private_key())
+        # Creating a secret does not change the databag: bump the epoch to notify other units.
+        cluster.increment_epoch()
+
     def reconcile(self, event: ops.EventBase) -> None:
         """Reconcile peer state and local workload configuration."""
         if not self.context.cluster.relation:
@@ -304,6 +318,7 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
             return
 
         self._ensure_token_broker_key()
+        self._ensure_charm_admin_key()
         self.polaris_manager.update()
 
         if ensure_admin_credentials_result is EnsureAdminCredentialsResult.PENDING:

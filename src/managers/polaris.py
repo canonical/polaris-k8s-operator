@@ -11,9 +11,13 @@ from apache_polaris.cli.constants import DEFAULT_HEADER
 from apache_polaris.sdk.management.api import PolarisDefaultApi
 from apache_polaris.sdk.management.models.reset_principal_request import ResetPrincipalRequest
 from charmlibs import pathops
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from config.polaris import PolarisConfig
 from core.constants import (
+    CHARM_ADMIN_KEY_SIZE,
+    CHARM_ADMIN_PUBLIC_KEY,
     POLARIS_APPLICATION_PROPERTIES,
     REALM,
     REST_PORT,
@@ -32,6 +36,31 @@ class PolarisManager(WithLogging):
         self.context = context
         self.workload = workload
         self.is_leader = is_leader
+
+    @staticmethod
+    def generate_private_key() -> str:
+        """Generate a new PEM encoded RSA private key."""
+        private_key = rsa.generate_private_key(
+            public_exponent=65537, key_size=CHARM_ADMIN_KEY_SIZE
+        )
+        return private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ).decode()
+
+    @staticmethod
+    def public_key(private_key: str) -> str:
+        """Return the PEM encoded public key matching a PEM encoded private key."""
+        key = serialization.load_pem_private_key(private_key.encode(), password=None)
+        return (
+            key.public_key()
+            .public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode()
+        )
 
     def _api(self, client_secret: str) -> PolarisDefaultApi:
         """Return an authenticated Polaris management API object."""
@@ -96,6 +125,10 @@ class PolarisManager(WithLogging):
                 pathops.ensure_contents(
                     self.workload.fs / SYMMETRIC_KEY,
                     self.context.cluster.shared_key,
+                ),
+                pathops.ensure_contents(
+                    self.workload.fs / CHARM_ADMIN_PUBLIC_KEY,
+                    self.public_key(self.context.cluster.charm_admin_private_key),
                 ),
             )
         )
