@@ -3,7 +3,7 @@
 
 """S3 provider-side event handlers (Polaris sharing its object storage with clients)."""
 
-from typing import cast
+from typing import Any
 
 import ops
 from object_storage import (
@@ -80,14 +80,15 @@ class S3ProviderEvents(ops.Object, WithLogging):
 
     def _publish(self, relation: ops.Relation) -> None:
         """Publish Polaris' own object storage info, ignoring any client bucket/path request."""
-        data = cast(
-            S3Info,
-            {
-                key: value if key == "tls-ca-chain" else str(value)
-                for key, value in self.context.s3.info.items()
-                if key in S3Info.__annotations__
-            },
-        )
+        s3_info = self.context.s3.info
+        data: dict[str, Any] = {}
+        for key in S3Info.__annotations__:
+            value = s3_info.get(key)
+            # Fields the s3 provider no longer sets are written as "" so they are removed.
+            if key == "tls-ca-chain":
+                data[key] = value or ""
+            else:
+                data[key] = "" if value is None else str(value)
         # The lib annotates relation_id as str but looks the relation up by int id.
         self.s3_provider.set_storage_connection_info(relation.id, data)  # type: ignore[arg-type]
 

@@ -258,6 +258,53 @@ def test_s3_catalog_republishes_when_object_storage_changes(
     }
 
 
+def test_s3_catalog_removes_fields_dropped_by_object_storage(
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_container: Container,
+    console_container: Container,
+    s3_relation: Relation,
+    s3_catalog_relation: Relation,
+) -> None:
+    # Given
+    s3_relation = replace(
+        s3_relation,
+        remote_app_data=dict(s3_relation.remote_app_data)
+        | {"tls-ca-chain": json.dumps([CERTIFICATE])},
+    )
+    state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[s3_relation, s3_catalog_relation],
+    )
+    published = polaris_context.run(
+        polaris_context.on.relation_changed(s3_catalog_relation), state
+    )
+    assert {"path", "tls-ca-chain"} <= published.get_relation(
+        s3_catalog_relation.id
+    ).local_app_data.keys()
+    s3_relation = replace(
+        published.get_relation(s3_relation.id),
+        remote_app_data={
+            key: value
+            for key, value in s3_relation.remote_app_data.items()
+            if key not in ("path", "tls-ca-chain")
+        },
+    )
+    state = replace(
+        published,
+        relations=[s3_relation, published.get_relation(s3_catalog_relation.id)],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.relation_changed(s3_relation), state)
+
+    # Then
+    data = out.get_relation(s3_catalog_relation.id).local_app_data
+    assert "path" not in data
+    assert "tls-ca-chain" not in data
+    assert data["bucket"] == s3_relation.remote_app_data["bucket"]
+
+
 def test_s3_catalog_wipes_existing_client_when_object_storage_is_gone(
     polaris_context: Context[PolarisK8sCharm],
     polaris_container: Container,
