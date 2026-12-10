@@ -33,7 +33,7 @@ from core.models import REQUIRED_S3_PARAMETERS
 from core.workload.polaris import PolarisWorkload
 from events.metastore import MetastoreStatuses
 from events.polaris import SYSTEM_USER_SECRET_LABEL, CharmStatuses
-from events.s3 import ObjectStorageStatuses
+from events.s3_requirer import ObjectStorageStatuses
 from events.tls import TLSStatuses
 
 CONFIG = yaml.safe_load(Path("./config.yaml").read_text())

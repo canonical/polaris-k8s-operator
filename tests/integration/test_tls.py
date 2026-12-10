@@ -107,7 +107,7 @@ def test_deploy(
     )
 
     juju.integrate(APP_NAME, s3.app)
-    juju.integrate(APP_NAME, metastore.app)
+    juju.integrate(f"{APP_NAME}:metastore", metastore.app)
     juju.integrate(f"{APP_NAME}:client-certificates", tls_provider.app)
 
     logger.info("Waiting for Polaris to be active...")

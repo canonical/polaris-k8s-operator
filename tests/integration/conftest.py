@@ -46,6 +46,16 @@ def polaris_charm(platform: str) -> Path:
 
 
 @pytest.fixture(scope="module")
+def client_charm(platform: str) -> Path:
+    """Path to the packed client charm."""
+    charm_dir = Path.cwd() / "tests/integration/client-charm"
+    if not (path := next(iter(charm_dir.glob(f"*-{platform}.charm")), None)):
+        raise FileNotFoundError("Could not find packed client charm.")
+
+    return path
+
+
+@pytest.fixture(scope="module")
 def juju(request: pytest.FixtureRequest, platform: str) -> Generator[jubilant.Juju, None, None]:
     keep_models = bool(request.config.getoption("--keep-models"))
     model = request.config.getoption("--model")
