@@ -21,6 +21,7 @@ from dpcharmlibs.interfaces import (
 from pydantic import Field
 
 from core.constants import (
+    CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX,
     POLARIS_METASTORE_DATABASE_NAME,
     ROOT_PRINCIPAL_ID,
     SYSTEM_USER_SECRET_LABEL_SUFFIX,
@@ -42,11 +43,16 @@ InternalUserSecret = Annotated[
     OptionalSecretStr, Field(exclude=True, default=None), SYSTEM_USER_SECRET_LABEL_SUFFIX
 ]
 
+CharmAdminKeySecret = Annotated[
+    OptionalSecretStr, Field(exclude=True, default=None), CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX
+]
+
 
 class PeerAppModel(PeerModel):
     """Model for the peer application data."""
 
     charmed_operator_password: InternalUserSecret = Field(default="")
+    charm_admin_private_key: CharmAdminKeySecret = Field(default="")
     shared_key: str = Field(default="")
     metastore_bootstrapped: bool = Field(default=False)
     epoch: int = Field(default=1)
@@ -469,9 +475,24 @@ class PolarisCluster(RelationState):
         self.update({"shared_key": key})
 
     @property
+    def charm_admin_private_key(self) -> str:
+        """Retrieve the private key the charm signs its own JWTs with."""
+        if not self.model:
+            return ""
+        return self.model.charm_admin_private_key or ""
+
+    def set_charm_admin_private_key(self, private_key: str) -> None:
+        """Update the charm admin private key in the peer app secret."""
+        self.update({"charm_admin_private_key": private_key})
+
+    @property
     def ready(self) -> bool:
-        """Do we have everything we need to start the cluster?"""
-        return bool(self.admin_password) and bool(self.shared_key)
+        """Check if everything is present to start the cluster."""
+        return (
+            bool(self.admin_password)
+            and bool(self.shared_key)
+            and bool(self.charm_admin_private_key)
+        )
 
     @property
     def epoch(self) -> int:

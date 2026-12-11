@@ -18,6 +18,7 @@ dependencies = [
   "charmlibs-interfaces-oauth (>=1.1.0,<2.0.0)",
   "charmlibs-interfaces-certificate-transfer (>=1.0.0,<2.0.0)",
   "psycopg[c] (>=3.3.6,<4.0.0)",
+  "cryptography (>=43.0.0)",
 ]
 
 [dependency-groups]
