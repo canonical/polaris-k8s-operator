@@ -9,6 +9,7 @@ import ops
 import psycopg
 import pytest
 import yaml
+from cryptography.hazmat.primitives import serialization
 from ops.pebble import ServiceStatus
 from ops.testing import Container, Context, Mount, PeerRelation, Relation, Secret, State, TCPPort
 
@@ -16,6 +17,7 @@ from charm import PolarisK8sCharm
 from core.constants import (
     ADDITIONAL_CA_CERTIFICATE,
     CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX,
+    CHARM_ADMIN_PUBLIC_KEY,
     CONSOLE_PORT,
     CONSOLE_TLS_CERTIFICATE,
     CONSOLE_TLS_PORT,
@@ -475,7 +477,7 @@ def test_secret_changed_applies_password_update_after_bootstrap(
     assert len(out.deferred) == 0
 
     relation = out.get_relation(polaris_peers_relation)
-    assert relation.local_app_data.get("epoch") == "3"
+    assert relation.local_app_data.get("epoch") == "4"
     assert relation.local_app_data.get("metastore-bootstrapped") == "true"
 
 
@@ -651,7 +653,7 @@ def test_pending_password_rotation_is_deferred_when_bootstrap_fails(
     assert out.deferred[0].observer == "_on_update"
     relation = out.get_relation(polaris_peers_relation)
     assert relation.local_app_data.get("epoch") == "3"
-    assert not relation.local_app_data.get("metastore-bootstrapped")
+    assert relation.local_app_data.get("metastore-bootstrapped") != "true"
     assert (
         out.unit_status.message == CharmStatuses.PENDING_ROOT_PRINCIPAL_CREDENTIALS_UPDATE.message
     )
@@ -998,6 +1000,7 @@ def test_non_leader_updates_config_from_internal_peer_secret_on_relation_changed
     polaris_context: Context[PolarisK8sCharm],
     metastore_relation: Relation,
     s3_relation: Relation,
+    charm_admin_private_key: str,
     tmp_path: Path,
 ) -> None:
     # Given
@@ -1015,12 +1018,17 @@ def test_non_leader_updates_config_from_internal_peer_secret_on_relation_changed
         label=INTERNAL_SYSTEM_USER_SECRET_LABEL,
         owner="app",
     )
+    charm_admin_key_secret = Secret(
+        {"charm-admin-private-key": charm_admin_private_key},
+        label=CHARM_ADMIN_KEY_SECRET_LABEL,
+        owner="app",
+    )
     state = State(
         config={},
         leader=False,
         containers=[polaris_container, console_container],
         relations=[relation, metastore_relation, s3_relation],
-        secrets=[internal_secret],
+        secrets=[internal_secret, charm_admin_key_secret],
     )
 
     # When
@@ -1115,3 +1123,147 @@ def test_charm_reconciles_ca_on_polaris_pebble_ready_when_polaris_is_not_active(
         "additional-ca",
         ADDITIONAL_CA_CERTIFICATE,
     )
+
+
+def _charm_admin_key_secrets(state: State) -> list[Secret]:
+    """Return the secrets holding the charm admin private key."""
+    return [secret for secret in state.secrets if secret.label == CHARM_ADMIN_KEY_SECRET_LABEL]
+
+
+def _is_key_pair(public_key: str, private_key: str) -> bool:
+    """Return whether a PEM encoded public key matches a PEM encoded private key."""
+    public = serialization.load_pem_public_key(public_key.encode())
+    private = serialization.load_pem_private_key(private_key.encode(), password=None)
+    return public.public_numbers() == private.public_key().public_numbers()
+
+
+def test_leader_generates_charm_admin_key(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    tmp_path: Path,
+) -> None:
+    # Given
+    state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.pebble_ready(polaris_container), state)
+
+    # Then
+    (secret,) = _charm_admin_key_secrets(out)
+    assert secret.owner == "app"
+    private_key = secret.latest_content["charm-admin-private-key"]
+    public_key = (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).read_text()
+    assert _is_key_pair(public_key, private_key)
+
+
+def test_leader_reuses_existing_charm_admin_key(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+) -> None:
+    # Given
+    state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+    )
+    first = polaris_context.run(polaris_context.on.pebble_ready(polaris_container), state)
+    (generated,) = _charm_admin_key_secrets(first)
+
+    # When
+    out = polaris_context.run(polaris_context.on.update_status(), first)
+
+    # Then
+    (reused,) = _charm_admin_key_secrets(out)
+    assert reused.latest_content == generated.latest_content
+    epoch = out.get_relation(polaris_peers_relation.id).local_app_data.get("epoch")
+    assert epoch == first.get_relation(polaris_peers_relation.id).local_app_data.get("epoch")
+
+
+def test_non_leader_writes_public_key_from_peer_secret(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    charm_admin_private_key: str,
+    tmp_path: Path,
+) -> None:
+    # Given
+    relation = PeerRelation(
+        endpoint=PEERS_RELATION_NAME,
+        interface="polaris-peers",
+        local_app_data={"shared-key": "shared-key-value", "epoch": "3"},
+        peers_data={1: {}},
+    )
+    internal_secret = Secret(
+        {"charmed-operator-password": USER_PASSWORD},
+        label=INTERNAL_SYSTEM_USER_SECRET_LABEL,
+        owner="app",
+    )
+    charm_admin_key_secret = Secret(
+        {"charm-admin-private-key": charm_admin_private_key},
+        label=CHARM_ADMIN_KEY_SECRET_LABEL,
+        owner="app",
+    )
+    state = State(
+        leader=False,
+        containers=[polaris_container, console_container],
+        relations=[relation, metastore_relation, s3_relation],
+        secrets=[internal_secret, charm_admin_key_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.relation_changed(relation), state)
+
+    # Then
+    public_key = (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).read_text()
+    assert _is_key_pair(public_key, charm_admin_private_key)
+    (secret,) = _charm_admin_key_secrets(out)
+    assert secret.latest_content == {"charm-admin-private-key": charm_admin_private_key}
+
+
+def test_non_leader_does_not_generate_charm_admin_key(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    tmp_path: Path,
+) -> None:
+    # Given
+    relation = PeerRelation(
+        endpoint=PEERS_RELATION_NAME,
+        interface="polaris-peers",
+        local_app_data={"shared-key": "shared-key-value", "epoch": "2"},
+        peers_data={1: {}},
+    )
+    internal_secret = Secret(
+        {"charmed-operator-password": USER_PASSWORD},
+        label=INTERNAL_SYSTEM_USER_SECRET_LABEL,
+        owner="app",
+    )
+    state = State(
+        leader=False,
+        containers=[polaris_container, console_container],
+        relations=[relation, metastore_relation, s3_relation],
+        secrets=[internal_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.relation_changed(relation), state)
+
+    # Then
+    assert not _charm_admin_key_secrets(out)
+    assert not (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).exists()
