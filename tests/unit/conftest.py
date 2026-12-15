@@ -25,6 +25,13 @@ from core.constants import (
     WORKLOAD_GROUP,
     WORKLOAD_USER,
 )
+from managers.polaris import PolarisManager
+
+
+@pytest.fixture(scope="session")
+def charm_admin_private_key() -> str:
+    """Provide a charm admin private key, generated once for the whole test session."""
+    return PolarisManager.generate_private_key()
 
 
 @pytest.fixture
