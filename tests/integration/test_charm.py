@@ -11,9 +11,16 @@ import yaml
 from apache_polaris.sdk.management.models.create_principal_request import CreatePrincipalRequest
 from apache_polaris.sdk.management.models.principal import Principal
 
-from core.constants import ROOT_PRINCIPAL_ID
+from core.constants import ROOT_PRINCIPAL_ID, ROOT_PRINCIPAL_NAME
 
-from .helpers import S3Info, polaris_management_api, set_s3_credentials
+from .helpers import (
+    S3Info,
+    charm_admin_private_key_from_secret,
+    charm_admin_token,
+    polaris_management_api,
+    polaris_management_api_from_token,
+    set_s3_credentials,
+)
 from .supporting_charms import SingleVariantCharmVersion
 
 logger = logging.getLogger(__name__)
@@ -81,6 +88,14 @@ def test_polaris_api_is_reachable_random_passwd(juju: jubilant.Juju) -> None:
     principals = api.list_principals()
     assert len(principals.principals) == 1
     assert principals.principals[0].client_id == ROOT_PRINCIPAL_ID
+
+
+def test_polaris_accepts_charm_signed_token(juju: jubilant.Juju) -> None:
+    """Interact with polaris using a JWT signed with the charm admin key."""
+    token = charm_admin_token(charm_admin_private_key_from_secret(juju))
+    api = polaris_management_api_from_token(juju, token)
+    principals = api.list_principals()
+    assert [principal.name for principal in principals.principals] == [ROOT_PRINCIPAL_NAME]
 
 
 def test_remove_integration_re_integrate_metastore(

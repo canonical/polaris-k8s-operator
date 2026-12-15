@@ -4,6 +4,9 @@
 """Polaris workload configuration."""
 
 from core.constants import (
+    CHARM_ADMIN_OIDC_TENANT,
+    CHARM_ADMIN_TOKEN_AUDIENCE,
+    CHARM_ADMIN_TOKEN_ISSUER,
     POLARIS_METASTORE_SCHEMA,
     POLARIS_TRUSTSTORE,
     REALM,
@@ -33,6 +36,7 @@ class PolarisConfig(WithLogging):
             "polaris.readiness.ignore-severe-issues": "true",
             "polaris.realm-context.realms": "POLARIS",
             "polaris.realm-context.require-header": "true",
+            "polaris.authentication.type": "mixed",
             "polaris.authentication.token-broker.type": "symmetric-key",
             "polaris.authentication.token-broker.symmetric-key.file": SYMMETRIC_KEY,
         }
@@ -50,7 +54,7 @@ class PolarisConfig(WithLogging):
                 }
             )
 
-        return conf | self._oauth_conf
+        return conf | self._charm_admin_conf | self._oauth_conf
 
     @property
     def service_environment(self) -> dict[str, str]:
@@ -86,13 +90,33 @@ class PolarisConfig(WithLogging):
         return ""
 
     @property
+    def _charm_admin_conf(self) -> dict[str, str]:
+        """Return the OIDC tenant accepting the JWTs signed with the charm admin key."""
+        # Quarkus only accepts the key itself, on a single line, without the PEM header/footer.
+        public_key = "".join(
+            line
+            for line in self.context.cluster.charm_admin_public_key.splitlines()
+            if not line.startswith("-----")
+        )
+        tenant = CHARM_ADMIN_OIDC_TENANT
+        return {
+            "quarkus.oidc.resolve-tenants-with-issuer": "true",
+            f"quarkus.oidc.{tenant}.application-type": "service",
+            f"quarkus.oidc.{tenant}.public-key": public_key,
+            f"quarkus.oidc.{tenant}.token.issuer": CHARM_ADMIN_TOKEN_ISSUER,
+            f"quarkus.oidc.{tenant}.token.audience": CHARM_ADMIN_TOKEN_AUDIENCE,
+            f"quarkus.oidc.{tenant}.roles.role-claim-path": "scope",
+            f"polaris.oidc.{tenant}.principal-mapper.type": "default",
+            f"polaris.oidc.{tenant}.principal-mapper.name-claim-path": "sub",
+        }
+
+    @property
     def _oauth_conf(self) -> dict[str, str]:
         """Return the minimal OAuth/OIDC authentication configuration for Polaris."""
         if not self.context.oauth.ready:
             return {}
 
         return {
-            "polaris.authentication.type": "mixed",
             "quarkus.oidc.tenant-enabled": "true",
             "quarkus.oidc.auth-server-url": self.context.oauth.issuer_url,
             "polaris.oidc.principal-mapper.type": "default",

@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from argparse import Namespace
 from pathlib import Path
 from typing import TypedDict
@@ -14,6 +15,7 @@ from urllib.parse import urlparse
 
 import httpx2
 import jubilant
+import jwt
 import yaml
 from apache_polaris.cli.api_client_builder import ApiClientBuilder
 from apache_polaris.cli.constants import DEFAULT_HEADER
@@ -21,11 +23,15 @@ from apache_polaris.sdk.management import ApiClient, Configuration, rest
 from apache_polaris.sdk.management.api import PolarisDefaultApi
 
 from core.constants import (
+    CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX,
+    CHARM_ADMIN_TOKEN_AUDIENCE,
+    CHARM_ADMIN_TOKEN_ISSUER,
     CONSOLE_PORT,
     CONSOLE_TLS_PORT,
     PEERS_RELATION_NAME,
     REALM,
     ROOT_PRINCIPAL_ID,
+    ROOT_PRINCIPAL_NAME,
     SYSTEM_USER_SECRET_LABEL_SUFFIX,
 )
 
@@ -79,6 +85,41 @@ def admin_password_from_internal_secret(
     """Read the charm-generated admin password from the internal Juju secret."""
     secret = juju.show_secret(internal_user_secret_label(app), reveal=True)
     return secret.content[INTERNAL_ADMIN_PASSWORD_KEY]
+
+
+def charm_admin_private_key_from_secret(juju: jubilant.Juju, app: str = APP_NAME) -> str:
+    """Read the charm admin private key from the internal Juju secret."""
+    label = f"{PEERS_RELATION_NAME}.{app}.app.{CHARM_ADMIN_KEY_SECRET_LABEL_SUFFIX}"
+    secret = juju.show_secret(label, reveal=True)
+    return secret.content["charm-admin-private-key"]
+
+
+def charm_admin_token(private_key: str) -> str:
+    """Mint a short-lived JWT for the root principal, signed with the charm admin key."""
+    now = int(time.time())
+    claims = {
+        "iss": CHARM_ADMIN_TOKEN_ISSUER,
+        "aud": CHARM_ADMIN_TOKEN_AUDIENCE,
+        "sub": ROOT_PRINCIPAL_NAME,
+        "scope": "PRINCIPAL_ROLE:ALL",
+        "iat": now,
+        "exp": now + 300,
+    }
+    return jwt.encode(claims, private_key, algorithm="RS256")
+
+
+def polaris_management_api_from_token(
+    juju: jubilant.Juju,
+    token: str,
+    *,
+    app: str = APP_NAME,
+    realm: str = REALM,
+) -> PolarisDefaultApi:
+    """Return a Polaris management API object authenticated with the given access token."""
+    base_url = polaris_base_url(juju, app)
+    configuration = Configuration(host=f"{base_url}/api/management/v1", access_token=token)
+    api_client = ApiClient(configuration, header_name=DEFAULT_HEADER, header_value=realm)
+    return PolarisDefaultApi(api_client)
 
 
 def polaris_api_client(
