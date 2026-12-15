@@ -286,7 +286,7 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
             cluster.set_shared_key(shared_key)
 
     def _ensure_charm_admin_key(self) -> None:
-        """Ensure the leader-owned private key for signing the charm's JWTs with is set."""
+        """Ensure the leader-owned private key for signing the charm's JWTs is set."""
         if not self.charm.unit.is_leader():
             return
 

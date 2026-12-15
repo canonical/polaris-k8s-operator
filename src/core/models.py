@@ -11,6 +11,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Annotated, Any
 
 import ops
+from cryptography.hazmat.primitives import serialization
 from dpcharmlibs.interfaces import (
     OpsOtherPeerUnitRepositoryInterface,
     OpsPeerRepositoryInterface,
@@ -476,7 +477,7 @@ class PolarisCluster(RelationState):
 
     @property
     def charm_admin_private_key(self) -> str:
-        """Retrieve the private key the charm signs its own JWTs with."""
+        """Retrieve the private key used to sign the charm's JWTs."""
         if not self.model:
             return ""
         return self.model.charm_admin_private_key or ""
@@ -486,8 +487,25 @@ class PolarisCluster(RelationState):
         self.update({"charm_admin_private_key": private_key})
 
     @property
+    def charm_admin_public_key(self) -> str:
+        """Return the PEM encoded public key matching the charm admin private key."""
+        if not self.charm_admin_private_key:
+            return ""
+        key = serialization.load_pem_private_key(
+            self.charm_admin_private_key.encode(), password=None
+        )
+        return (
+            key.public_key()
+            .public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            .decode()
+        )
+
+    @property
     def ready(self) -> bool:
-        """Check if everything is present to start the cluster."""
+        """Do we have everything we need to start the cluster?"""
         return (
             bool(self.admin_password)
             and bool(self.shared_key)

@@ -49,19 +49,6 @@ class PolarisManager(WithLogging):
             encryption_algorithm=serialization.NoEncryption(),
         ).decode()
 
-    @staticmethod
-    def public_key(private_key: str) -> str:
-        """Return the PEM encoded public key matching a PEM encoded private key."""
-        key = serialization.load_pem_private_key(private_key.encode(), password=None)
-        return (
-            key.public_key()
-            .public_bytes(
-                encoding=serialization.Encoding.PEM,
-                format=serialization.PublicFormat.SubjectPublicKeyInfo,
-            )
-            .decode()
-        )
-
     def _api(self, client_secret: str) -> PolarisDefaultApi:
         """Return an authenticated Polaris management API object."""
         options = Namespace(
@@ -128,7 +115,7 @@ class PolarisManager(WithLogging):
                 ),
                 pathops.ensure_contents(
                     self.workload.fs / CHARM_ADMIN_PUBLIC_KEY,
-                    self.public_key(self.context.cluster.charm_admin_private_key),
+                    self.context.cluster.charm_admin_public_key,
                 ),
             )
         )
