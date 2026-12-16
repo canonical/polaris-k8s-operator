@@ -3,8 +3,10 @@
 
 """Polaris manager."""
 
+import time
 from argparse import Namespace
 
+import jwt
 import ops
 from apache_polaris.cli.api_client_builder import ApiClientBuilder
 from apache_polaris.cli.constants import DEFAULT_HEADER
@@ -18,10 +20,14 @@ from config.polaris import PolarisConfig
 from core.constants import (
     CHARM_ADMIN_KEY_SIZE,
     CHARM_ADMIN_PUBLIC_KEY,
+    CHARM_ADMIN_TOKEN_AUDIENCE,
+    CHARM_ADMIN_TOKEN_ISSUER,
+    CHARM_ADMIN_TOKEN_LIFETIME,
     POLARIS_APPLICATION_PROPERTIES,
     REALM,
     REST_PORT,
     ROOT_PRINCIPAL_ID,
+    ROOT_PRINCIPAL_NAME,
     SYMMETRIC_KEY,
 )
 from core.context import Context
@@ -49,18 +55,31 @@ class PolarisManager(WithLogging):
             encryption_algorithm=serialization.NoEncryption(),
         ).decode()
 
-    def _api(self, client_secret: str) -> PolarisDefaultApi:
+    def _token(self) -> str:
+        """Mint a short-lived JWT for the root principal, signed with the charm admin key."""
+        now = int(time.time())
+        claims = {
+            "iss": CHARM_ADMIN_TOKEN_ISSUER,
+            "aud": CHARM_ADMIN_TOKEN_AUDIENCE,
+            "sub": ROOT_PRINCIPAL_NAME,
+            "scope": "PRINCIPAL_ROLE:ALL",
+            "iat": now,
+            "exp": now + CHARM_ADMIN_TOKEN_LIFETIME,
+        }
+        return jwt.encode(claims, self.context.cluster.charm_admin_private_key, algorithm="RS256")
+
+    def _api(self) -> PolarisDefaultApi:
         """Return an authenticated Polaris management API object."""
         options = Namespace(
             proxy=None,
-            access_token=None,
+            access_token=self._token(),
             profile=None,
             base_url=None,
             host="localhost",
             port=REST_PORT,
             scheme="http",
-            client_id=ROOT_PRINCIPAL_ID,
-            client_secret=client_secret,
+            client_id=None,
+            client_secret=None,
             realm=REALM,
             header=DEFAULT_HEADER,
         )
@@ -75,9 +94,9 @@ class PolarisManager(WithLogging):
 
         raise ValueError(f"Could not find Polaris principal with client id {ROOT_PRINCIPAL_ID}")
 
-    def reset_root_principal_credentials(self, current_password: str, new_password: str) -> None:
+    def reset_root_principal_credentials(self, new_password: str) -> None:
         """Reset root principal credentials through the Polaris management API."""
-        api = self._api(client_secret=current_password)
+        api = self._api()
         api.reset_credentials(
             self._root_principal_name(api),
             ResetPrincipalRequest(clientId=ROOT_PRINCIPAL_ID, clientSecret=new_password),
