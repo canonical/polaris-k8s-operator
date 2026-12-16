@@ -213,14 +213,14 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
 
         return SystemUserSecretValidated(configured=True, password=password)
 
-    def _rotate_admin_password(self, current_password: str, new_password: str) -> bool:
+    def _rotate_admin_password(self, new_password: str) -> bool:
         """Rotate root principal credentials through Polaris management API."""
         getattr(self.charm, "status").set_running_status(
             CharmStatuses.ROTATING_ROOT_PRINCIPAL_CREDENTIALS,
             scope="app",
         )
         try:
-            self.polaris_manager.reset_root_principal_credentials(current_password, new_password)
+            self.polaris_manager.reset_root_principal_credentials(new_password)
         except Exception:
             self.logger.exception("Failed to rotate Polaris root principal credentials")
             return False
@@ -268,7 +268,7 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
             )
             return EnsureAdminCredentialsResult.PENDING
 
-        if not self._rotate_admin_password(cluster.admin_password, admin_password):
+        if not self._rotate_admin_password(admin_password):
             return EnsureAdminCredentialsResult.FAILED
 
         cluster.set_admin_password(admin_password)

@@ -58,3 +58,4 @@ ROOT_PRINCIPAL_NAME = "root"
 CHARM_ADMIN_OIDC_TENANT = "charm-admin"
 CHARM_ADMIN_TOKEN_ISSUER = "juju-polaris-charm"
 CHARM_ADMIN_TOKEN_AUDIENCE = "apache-polaris"
+CHARM_ADMIN_TOKEN_LIFETIME = 300  # seconds
