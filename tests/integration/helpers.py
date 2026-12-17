@@ -13,13 +13,12 @@ from pathlib import Path
 from typing import TypedDict
 from urllib.parse import urlparse
 
-import httpx2
 import jubilant
 import jwt
 import yaml
 from apache_polaris.cli.api_client_builder import ApiClientBuilder
 from apache_polaris.cli.constants import DEFAULT_HEADER
-from apache_polaris.sdk.management import ApiClient, Configuration, rest
+from apache_polaris.sdk.management import ApiClient, Configuration
 from apache_polaris.sdk.management.api import PolarisDefaultApi
 
 from core.constants import (
@@ -114,10 +113,13 @@ def polaris_management_api_from_token(
     *,
     app: str = APP_NAME,
     realm: str = REALM,
+    port: int = CONSOLE_PORT,
+    verify_ssl: bool = True,
 ) -> PolarisDefaultApi:
     """Return a Polaris management API object authenticated with the given access token."""
-    base_url = polaris_base_url(juju, app)
+    base_url = polaris_base_url(juju, app, port=port)
     configuration = Configuration(host=f"{base_url}/api/management/v1", access_token=token)
+    configuration.verify_ssl = verify_ssl
     api_client = ApiClient(configuration, header_name=DEFAULT_HEADER, header_value=realm)
     return PolarisDefaultApi(api_client)
 
@@ -159,45 +161,25 @@ def polaris_management_api(
     port: int = CONSOLE_PORT,
     verify_ssl: bool = True,
 ) -> PolarisDefaultApi:
-    """Return an authenticated Polaris management API object."""
-    password = client_secret or admin_password_from_internal_secret(juju, app)
-    base_url = polaris_base_url(juju, app, port=port)
+    """Return an authenticated Polaris management API object.
 
-    if not verify_ssl:
-        # Note: unfortunately, the polaris sdk does not provide an easy way of
-        # disabling tls verification. Even with the verify_ssl=False configuration
-        # below, the initial request to get the authentication tokens still goes through
-        # tls verification, hence why we do it manually here.
-        response = httpx2.post(
-            f"{base_url}/api/catalog/v1/oauth/tokens",
-            data={
-                "grant_type": "client_credentials",
-                "client_id": client_id,
-                "client_secret": password,
-                "scope": "PRINCIPAL_ROLE:ALL",
-            },
-            headers={
-                DEFAULT_HEADER: realm,
-            },
-            verify=False,
+    By default, authenticate with a JWT signed with the charm admin key. With a client
+    secret, log in through the token endpoint instead, to check the system-user password.
+    """
+    if client_secret:
+        base_url = polaris_base_url(juju, app, port=port)
+        api_client = polaris_api_client(
+            base_url,
+            client_id=client_id,
+            client_secret=client_secret,
+            realm=realm,
         )
-        response.raise_for_status()
-        configuration = Configuration(
-            host=f"{base_url}/api/management/v1",
-            access_token=response.json()["access_token"],
-        )
-        configuration.verify_ssl = False
-        api_client = ApiClient(configuration, header_name=DEFAULT_HEADER, header_value=realm)
-        api_client.rest_client = rest.RESTClientObject(api_client.configuration)
         return PolarisDefaultApi(api_client)
 
-    api_client = polaris_api_client(
-        base_url,
-        client_id=client_id,
-        client_secret=password,
-        realm=realm,
+    token = charm_admin_token(charm_admin_private_key_from_secret(juju, app))
+    return polaris_management_api_from_token(
+        juju, token, app=app, realm=realm, port=port, verify_ssl=verify_ssl
     )
-    return PolarisDefaultApi(api_client)
 
 
 def set_s3_credentials(

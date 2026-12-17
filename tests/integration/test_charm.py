@@ -7,14 +7,18 @@ from pathlib import Path
 
 import httpx2
 import jubilant
+import pytest
 import yaml
+from apache_polaris.sdk.management.exceptions import UnauthorizedException
 from apache_polaris.sdk.management.models.create_principal_request import CreatePrincipalRequest
 from apache_polaris.sdk.management.models.principal import Principal
 
 from core.constants import ROOT_PRINCIPAL_ID, ROOT_PRINCIPAL_NAME
+from managers.polaris import PolarisManager
 
 from .helpers import (
     S3Info,
+    admin_password_from_internal_secret,
     charm_admin_private_key_from_secret,
     charm_admin_token,
     polaris_management_api,
@@ -31,6 +35,7 @@ APP_NAME = METADATA["name"]
 SECRET_NAME = "admin-password"
 TEST_PASSWORD = "s3cr3t"
 UPDATED_TEST_PASSWORD = "n3w-s3cr3t"
+PRIVATE_KEY_SECRET_NAME = "admin-private-key"
 
 RESTORED_APP_NAME = "polaris-k8s-restored"
 RESTORED_SECRET_NAME = "restored-admin-password"
@@ -84,7 +89,7 @@ def test_integrate_metastore(juju: jubilant.Juju, metastore: SingleVariantCharmV
 
 def test_polaris_api_is_reachable_random_passwd(juju: jubilant.Juju) -> None:
     """Interact with polaris using the internal password."""
-    api = polaris_management_api(juju)
+    api = polaris_management_api(juju, client_secret=admin_password_from_internal_secret(juju))
     principals = api.list_principals()
     assert len(principals.principals) == 1
     assert principals.principals[0].client_id == ROOT_PRINCIPAL_ID
@@ -96,6 +101,33 @@ def test_polaris_accepts_charm_signed_token(juju: jubilant.Juju) -> None:
     api = polaris_management_api_from_token(juju, token)
     principals = api.list_principals()
     assert [principal.name for principal in principals.principals] == [ROOT_PRINCIPAL_NAME]
+
+
+def _assert_only_key_accepted(juju: jubilant.Juju, accepted: str, rejected: str) -> None:
+    """Check that Polaris trusts the accepted key, and no longer trusts the rejected one."""
+    assert charm_admin_private_key_from_secret(juju) == accepted
+    api = polaris_management_api_from_token(juju, charm_admin_token(accepted))
+    assert api.list_principals().principals
+    with pytest.raises(UnauthorizedException):
+        polaris_management_api_from_token(juju, charm_admin_token(rejected)).list_principals()
+
+
+def test_rotate_charm_admin_private_key(juju: jubilant.Juju) -> None:
+    """Set a user provided private key, then rotate it."""
+    generated_key = charm_admin_private_key_from_secret(juju)
+    first_key = PolarisManager.generate_private_key()
+    second_key = PolarisManager.generate_private_key()
+
+    secret_uri = juju.add_secret(PRIVATE_KEY_SECRET_NAME, {"private-key": first_key})
+    juju.grant_secret(secret_uri, APP_NAME)
+    juju.config(APP_NAME, {"system-user-private-key": secret_uri})
+    juju.wait(jubilant.all_active, delay=15)
+    _assert_only_key_accepted(juju, accepted=first_key, rejected=generated_key)
+
+    logger.info("Rotating the private key...")
+    juju.update_secret(PRIVATE_KEY_SECRET_NAME, {"private-key": second_key})
+    juju.wait(jubilant.all_active, delay=15)
+    _assert_only_key_accepted(juju, accepted=second_key, rejected=first_key)
 
 
 def test_remove_integration_re_integrate_metastore(
