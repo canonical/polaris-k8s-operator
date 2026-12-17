@@ -29,6 +29,8 @@ from managers.console import ConsoleManager
 from managers.polaris import PolarisManager
 
 SYSTEM_USER_SECRET_LABEL = "system-user"
+SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL = "system-user-private-key"
+PRIVATE_KEY_SECRET_FIELD = "private-key"
 
 
 class _CharmStatuses:
@@ -53,6 +55,17 @@ class _CharmStatuses:
     )
     SYSTEM_USER_SECRET_INVALID = StatusObject(
         status="blocked", message="Secret provided as system-user has invalid content"
+    )
+    SYSTEM_USER_PRIVATE_KEY_SECRET_DOES_NOT_EXIST = StatusObject(
+        status="blocked", message="Secret provided as system-user-private-key does not exist"
+    )
+    SYSTEM_USER_PRIVATE_KEY_SECRET_INSUFFICIENT_PERMISSION = StatusObject(
+        status="blocked",
+        message="Secret provided as system-user-private-key has not been granted to the charm",
+    )
+    SYSTEM_USER_PRIVATE_KEY_SECRET_INVALID = StatusObject(
+        status="blocked",
+        message="Secret provided as system-user-private-key has invalid content",
     )
     PENDING_ROOT_PRINCIPAL_CREDENTIALS_UPDATE = StatusObject(
         status="waiting",
@@ -97,6 +110,14 @@ class SystemUserSecretValidated:
 
     configured: bool
     password: str | None = None
+    status: StatusObject | None = None
+
+
+@dataclass(frozen=True)
+class PrivateKeySecretValidated:
+    """Validation result for the configured system-user-private-key secret."""
+
+    private_key: str | None = None
     status: StatusObject | None = None
 
 
@@ -213,6 +234,53 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
 
         return SystemUserSecretValidated(configured=True, password=password)
 
+    def _configured_private_key_secret_id(self) -> str | None:
+        """Return configured system-user-private-key secret id, if any."""
+        if not self.context.validated_config:
+            return None
+
+        return self.context.validated_config.system_user_private_key
+
+    def _get_private_key_secret_content(self) -> dict[str, str] | None:
+        """Fetch configured system-user-private-key secret content and start tracking it."""
+        secret_id = self._configured_private_key_secret_id()
+        if not secret_id:
+            return None
+
+        try:
+            secret = self.charm.model.get_secret(
+                id=secret_id, label=SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL
+            )
+            return secret.get_content(refresh=True)
+        except (ops.ModelError, ops.SecretNotFoundError) as e:
+            self.logger.error("Could not access secret %s: %s", secret_id, e)
+            raise
+
+    def _validate_private_key_secret(self) -> PrivateKeySecretValidated:
+        """Validate the configured system-user-private-key secret and extract its key."""
+        if not self._configured_private_key_secret_id():
+            return PrivateKeySecretValidated()
+
+        try:
+            content = self._get_private_key_secret_content()
+        except ops.SecretNotFoundError:
+            return PrivateKeySecretValidated(
+                status=CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_DOES_NOT_EXIST,
+            )
+        except ops.ModelError:
+            return PrivateKeySecretValidated(
+                status=CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_INSUFFICIENT_PERMISSION,
+            )
+
+        private_key = (content or {}).get(PRIVATE_KEY_SECRET_FIELD, "")
+        if not self.polaris_manager.is_rsa_private_key(private_key):
+            self.logger.error("No valid RSA private key found in secret")
+            return PrivateKeySecretValidated(
+                status=CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_INVALID,
+            )
+
+        return PrivateKeySecretValidated(private_key=private_key)
+
     def _rotate_admin_password(self, new_password: str) -> bool:
         """Rotate root principal credentials through Polaris management API."""
         getattr(self.charm, "status").set_running_status(
@@ -290,13 +358,23 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
         if not self.charm.unit.is_leader():
             return
 
-        cluster = self.context.cluster
-        if cluster.charm_admin_private_key:
+        configured = self._validate_private_key_secret()
+        if configured.status:
+            self.logger.error(configured.status.message)
             return
 
-        self.logger.info("Generating the charm admin key pair")
-        cluster.set_charm_admin_private_key(self.polaris_manager.generate_private_key())
-        # Creating a secret does not change the databag: bump the epoch to notify other units.
+        cluster = self.context.cluster
+        private_key = (
+            configured.private_key
+            or cluster.charm_admin_private_key
+            or self.polaris_manager.generate_private_key()
+        )
+        if cluster.charm_admin_private_key == private_key:
+            return
+
+        self.logger.info("Updating the charm admin key pair")
+        cluster.set_charm_admin_private_key(private_key)
+        # Updating a secret does not change the databag: bump the epoch to notify other units.
         cluster.increment_epoch()
 
     def reconcile(self, event: ops.EventBase) -> None:
@@ -337,13 +415,13 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
         self.charm.unit.set_workload_version(self.polaris_workload.get_workload_version())
         self.reconcile(event)
 
-    def _is_configured_system_user_secret(self, secret: ops.Secret) -> bool:
-        """Return whether the given secret is the configured system-user secret."""
-        secret_id = self._configured_system_user_secret_id()
+    @staticmethod
+    def _is_configured_secret(secret: ops.Secret, secret_id: str | None, label: str) -> bool:
+        """Return whether the given secret is the one configured with the given id and label."""
         if not secret_id:
             return False
 
-        if secret.label == SYSTEM_USER_SECRET_LABEL:
+        if secret.label == label:
             return True
 
         short_secret_id = secret_id.removeprefix("secret:")
@@ -354,7 +432,19 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
         if not self.charm.unit.is_leader():
             return
 
-        if not self._is_configured_system_user_secret(event.secret):
+        if self._is_configured_secret(
+            event.secret,
+            self._configured_private_key_secret_id(),
+            SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL,
+        ):
+            self.logger.info("Dealing with system-user-private-key secret update")
+            # Validation happens in reconcile, and status collection surfaces any error.
+            self.reconcile(event)
+            return
+
+        if not self._is_configured_secret(
+            event.secret, self._configured_system_user_secret_id(), SYSTEM_USER_SECRET_LABEL
+        ):
             return
 
         self.logger.info("Dealing with system-user secret update")
@@ -393,6 +483,11 @@ class PolarisEvents(ops.Object, WithLogging, ManagerStatusProtocol):
                 status_list.append(system_user_status)
             elif self._has_pending_admin_password_update():
                 status_list.append(CharmStatuses.PENDING_ROOT_PRINCIPAL_CREDENTIALS_UPDATE)
+
+            if self.charm.unit.is_leader() and (
+                private_key_status := self._validate_private_key_secret().status
+            ):
+                status_list.append(private_key_status)
 
         if not self.polaris_workload.ready:
             status_list.append(CharmStatuses.WAITING_PEBBLE)

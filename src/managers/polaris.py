@@ -55,6 +55,15 @@ class PolarisManager(WithLogging):
             encryption_algorithm=serialization.NoEncryption(),
         ).decode()
 
+    @staticmethod
+    def is_rsa_private_key(private_key: str) -> bool:
+        """Return whether the given string is a PEM encoded, unencrypted RSA private key."""
+        try:
+            key = serialization.load_pem_private_key(private_key.encode(), password=None)
+        except ValueError, TypeError:
+            return False
+        return isinstance(key, rsa.RSAPrivateKey)
+
     def _token(self) -> str:
         """Mint a short-lived JWT for the root principal, signed with the charm admin key."""
         now = int(time.time())

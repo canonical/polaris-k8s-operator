@@ -35,15 +35,21 @@ from core.constants import (
 from core.models import REQUIRED_S3_PARAMETERS
 from core.workload.polaris import PolarisWorkload
 from events.metastore import MetastoreStatuses
-from events.polaris import SYSTEM_USER_SECRET_LABEL, CharmStatuses
+from events.polaris import (
+    SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL,
+    SYSTEM_USER_SECRET_LABEL,
+    CharmStatuses,
+)
 from events.s3_requirer import ObjectStorageStatuses
 from events.tls import TLSStatuses
+from managers.polaris import PolarisManager
 
 CONFIG = yaml.safe_load(Path("./config.yaml").read_text())
 ACTIONS = yaml.safe_load(Path("./actions.yaml").read_text())
 METADATA = yaml.safe_load(Path("./metadata.yaml").read_text())
 
 USER_SECRET_ID = "secret:abcdefghijklmnopqrst"
+PRIVATE_KEY_SECRET_ID = "secret:0123456789abcdefghij"
 USER_PASSWORD = "supers3cr3t"
 UPDATED_USER_PASSWORD = "s3cr3t"
 INTERNAL_SYSTEM_USER_SECRET_LABEL = (
@@ -1267,3 +1273,208 @@ def test_non_leader_does_not_generate_charm_admin_key(
     # Then
     assert not _charm_admin_key_secrets(out)
     assert not (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).exists()
+
+
+def test_config_changed_uses_configured_private_key_secret(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    charm_admin_private_key: str,
+    tmp_path: Path,
+) -> None:
+    # Given
+    user_secret = Secret({"private-key": charm_admin_private_key}, id=PRIVATE_KEY_SECRET_ID)
+    state = State(
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+        secrets=[user_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.config_changed(), state)
+
+    # Then
+    (secret,) = _charm_admin_key_secrets(out)
+    assert secret.latest_content["charm-admin-private-key"] == charm_admin_private_key
+    public_key = (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).read_text()
+    assert _is_key_pair(public_key, charm_admin_private_key)
+    assert out.get_secret(id=PRIVATE_KEY_SECRET_ID).label == SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL
+
+
+def test_config_changed_switches_from_generated_to_user_private_key(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    charm_admin_private_key: str,
+    tmp_path: Path,
+) -> None:
+    # Given
+    initial_state = State(
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+    )
+    initial_out = polaris_context.run(
+        polaris_context.on.pebble_ready(polaris_container), initial_state
+    )
+    (generated,) = _charm_admin_key_secrets(initial_out)
+    initial_epoch = initial_out.get_relation(polaris_peers_relation.id).local_app_data["epoch"]
+    user_secret = Secret({"private-key": charm_admin_private_key}, id=PRIVATE_KEY_SECRET_ID)
+    state = replace(
+        initial_out,
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        secrets=[*initial_out.secrets, user_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.config_changed(), state)
+
+    # Then
+    (secret,) = _charm_admin_key_secrets(out)
+    assert generated.latest_content["charm-admin-private-key"] != charm_admin_private_key
+    assert secret.latest_content["charm-admin-private-key"] == charm_admin_private_key
+    public_key = (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).read_text()
+    assert _is_key_pair(public_key, charm_admin_private_key)
+    epoch = out.get_relation(polaris_peers_relation.id).local_app_data["epoch"]
+    assert int(epoch) == int(initial_epoch) + 1
+
+
+def test_secret_changed_rotates_charm_admin_key(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    charm_admin_private_key: str,
+    tmp_path: Path,
+) -> None:
+    # Given
+    rotated_private_key = PolarisManager.generate_private_key()
+    charm_admin_key_secret = Secret(
+        {"charm-admin-private-key": charm_admin_private_key},
+        label=CHARM_ADMIN_KEY_SECRET_LABEL,
+        owner="app",
+    )
+    user_secret = Secret(
+        {"private-key": charm_admin_private_key},
+        latest_content={"private-key": rotated_private_key},
+        id=PRIVATE_KEY_SECRET_ID,
+        label=SYSTEM_USER_PRIVATE_KEY_SECRET_LABEL,
+    )
+    state = State(
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+        secrets=[charm_admin_key_secret, user_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.secret_changed(user_secret), state)
+
+    # Then
+    (secret,) = _charm_admin_key_secrets(out)
+    assert secret.latest_content["charm-admin-private-key"] == rotated_private_key
+    public_key = (tmp_path / Path(CHARM_ADMIN_PUBLIC_KEY).name).read_text()
+    assert _is_key_pair(public_key, rotated_private_key)
+
+
+def test_configured_private_key_secret_not_found_sets_blocked_status(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+) -> None:
+    # Given
+    state = State(
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.config_changed(), state)
+
+    # Then
+    assert (
+        out.unit_status.message
+        == CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_DOES_NOT_EXIST.message
+    )
+
+
+def test_configured_private_key_secret_without_grant_sets_blocked_status(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+) -> None:
+    # Given
+    state = State(
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+    )
+
+    # When
+    with polaris_context(polaris_context.on.config_changed(), state) as manager:
+        with patch.object(
+            manager.charm.polaris_events,
+            "_get_private_key_secret_content",
+            side_effect=ops.ModelError("ERROR permission denied"),
+        ):
+            out = manager.run()
+
+    # Then
+    assert (
+        out.unit_status.message
+        == CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_INSUFFICIENT_PERMISSION.message
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param({"invalid-key": "value"}, id="missing-private-key"),
+        pytest.param({"private-key": "not-a-pem-key"}, id="not-a-pem-key"),
+    ],
+)
+def test_configured_private_key_secret_with_invalid_content_sets_blocked_status(
+    console_container: Container,
+    polaris_container: Container,
+    polaris_context: Context[PolarisK8sCharm],
+    polaris_peers_relation: PeerRelation,
+    metastore_relation: Relation,
+    s3_relation: Relation,
+    content: dict[str, str],
+) -> None:
+    # Given
+    user_secret = Secret(content, id=PRIVATE_KEY_SECRET_ID)
+    state = State(
+        config={"system-user-private-key": PRIVATE_KEY_SECRET_ID},
+        leader=True,
+        containers=[polaris_container, console_container],
+        relations=[polaris_peers_relation, metastore_relation, s3_relation],
+        secrets=[user_secret],
+    )
+
+    # When
+    out = polaris_context.run(polaris_context.on.config_changed(), state)
+
+    # Then
+    assert out.unit_status.message == CharmStatuses.SYSTEM_USER_PRIVATE_KEY_SECRET_INVALID.message
+    assert not _charm_admin_key_secrets(out)

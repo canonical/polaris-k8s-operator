@@ -33,7 +33,8 @@ from core.constants import CONSOLE_PORT, CONSOLE_TLS_PORT, REALM, ROOT_PRINCIPAL
 
 from .helpers import (
     S3Info,
-    admin_password_from_internal_secret,
+    charm_admin_private_key_from_secret,
+    charm_admin_token,
     polaris_base_url,
     polaris_management_api,
     set_s3_credentials,
@@ -188,9 +189,7 @@ def test_polaris_catalog_write_read_over_https(
             "type": "rest",
             "uri": f"{base_url}/api/catalog",
             "warehouse": CATALOG_NAME,
-            "credential": f"{ROOT_PRINCIPAL_ID}:{admin_password_from_internal_secret(juju)}",
-            "oauth2-server-uri": f"{base_url}/api/catalog/v1/oauth/tokens",
-            "scope": "PRINCIPAL_ROLE:ALL",
+            "token": charm_admin_token(charm_admin_private_key_from_secret(juju)),
             "header.Polaris-Realm": REALM,
             "header.X-Iceberg-Access-Delegation": "",  # Important!!
             "ssl": {"cabundle": False},

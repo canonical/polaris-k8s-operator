@@ -33,13 +33,14 @@ from pyiceberg.catalog import load_catalog
 from pyiceberg.schema import Schema
 from pyiceberg.types import LongType, NestedField, StringType
 
-from core.constants import CONSOLE_PORT, REALM, ROOT_PRINCIPAL_ID
+from core.constants import CONSOLE_PORT, REALM
 from events.oauth import OAuthStatuses
 
 from .helpers import (
     S3Info,
     TfDirManager,
-    admin_password_from_internal_secret,
+    charm_admin_private_key_from_secret,
+    charm_admin_token,
     polaris_base_url,
     polaris_management_api,
     set_s3_credentials,
@@ -212,9 +213,7 @@ def test_integrate_iam(
             "type": "rest",
             "uri": f"{base_url}/api/catalog",
             "warehouse": CATALOG_NAME,
-            "credential": f"{ROOT_PRINCIPAL_ID}:{admin_password_from_internal_secret(juju)}",
-            "oauth2-server-uri": f"{base_url}/api/catalog/v1/oauth/tokens",
-            "scope": "PRINCIPAL_ROLE:ALL",
+            "token": charm_admin_token(charm_admin_private_key_from_secret(juju)),
             "header.Polaris-Realm": REALM,
             "header.X-Iceberg-Access-Delegation": "",
             "ssl": {"cabundle": False},

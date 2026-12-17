@@ -21,6 +21,9 @@ class PolarisCharmConfig(BaseConfigModel):
     storage_access_model: Annotated[str, Field(alias="storage-access-model")]
     sts_endpoint: Annotated[str, Field(alias="sts-endpoint")]
     system_user: Annotated[str | None, Field(alias="system-user", pattern=SECRET_REGEX)] = None
+    system_user_private_key: Annotated[
+        str | None, Field(alias="system-user-private-key", pattern=SECRET_REGEX)
+    ] = None
 
     @model_serializer(mode="wrap")
     def serialize_and_exclude(self, handler: Callable[["PolarisCharmConfig"], Any]) -> Any:
@@ -28,4 +31,5 @@ class PolarisCharmConfig(BaseConfigModel):
         data = handler(self)
         if isinstance(data, dict):
             data.pop("system_user", None)
+            data.pop("system_user_private_key", None)
         return data

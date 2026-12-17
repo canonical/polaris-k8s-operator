@@ -29,3 +29,11 @@ options:
       `charmed-operator: <password>`.
       If this config option is not provided, the charm will generate a random password for
       the admin user.
+
+  system-user-private-key:
+    type: secret
+    description: |
+      Optional Juju secret URI containing a PEM-encoded RSA private key (under the
+      `private-key` key) used to sign the JWTs the charm authenticates with as the Polaris
+      root principal. If this config option is not provided, the charm generates and manages
+      its own key pair.
