@@ -59,6 +59,7 @@ NAMESPACE = "default"
 TABLE_NAME = "oauth_table"
 CATALOG_READER_ROLE = "oidc_reader"
 OIDC_PRINCIPAL_ROLE = "oidc_user"
+CLIENT_APP_NAME = "client"
 
 
 def test_deploy(
@@ -299,6 +300,38 @@ def test_oauth_external_user(
     assert external_catalog.load_table(identifier).scan().to_arrow().to_pylist() == [
         {"id": 1, "name": "one"}
     ]
+
+
+def _oauth_client_id(juju: jubilant.Juju, unit: str) -> str:
+    """Return the client id the identity platform registered for the unit's application."""
+    unit_info = json.loads(juju.cli("show-unit", unit, "--format", "json"))[unit]
+    relation = next(info for info in unit_info["relation-info"] if info["endpoint"] == "oauth")
+    return relation["application-data"]["client_id"]
+
+
+def test_client_connects_with_identity_platform_token(
+    juju: jubilant.Juju, client_charm: Path
+) -> None:
+    """Connect to Polaris from the client charm with a token from the identity platform."""
+    juju.deploy(client_charm, app=CLIENT_APP_NAME)
+    juju.integrate(f"{CLIENT_APP_NAME}:oauth", f"admin/{IAM_MODEL}.oauth-offer")
+    juju.wait(lambda status: jubilant.all_active(status, CLIENT_APP_NAME), delay=10)
+
+    client_id = _oauth_client_id(juju, f"{CLIENT_APP_NAME}/0")
+    # Polaris maps the token subject, the client id, to the principal with the same name.
+    polaris_management_api(juju).create_principal(
+        CreatePrincipalRequest(principal=Principal(name=client_id))
+    )
+
+    task = juju.run(
+        f"{CLIENT_APP_NAME}/0",
+        "test-polaris",
+        params={
+            "url": polaris_base_url(juju, app=APP_NAME, port=CONSOLE_PORT),
+            "catalog": CATALOG_NAME,
+        },
+    )
+    assert task.results["prefix"] == CATALOG_NAME
 
 
 def test_remove_ingress_oauth_blocked(
