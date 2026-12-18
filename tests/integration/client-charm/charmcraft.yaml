@@ -45,6 +45,8 @@ parts:
     after:
       - poetry-deps
     poetry-export-extra-args: ["--only", "main"]
+    # Note: use the prebuilt rpds-py wheel to avoid needing a Rust toolchain to build it.
+    poetry-pip-extra-args: ["--only-binary", "rpds-py"]
 
 requires:
   s3-credentials:
