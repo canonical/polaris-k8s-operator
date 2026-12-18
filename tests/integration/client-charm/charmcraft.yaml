@@ -45,10 +45,15 @@ parts:
     after:
       - poetry-deps
     poetry-export-extra-args: ["--only", "main"]
+    # Note: use the prebuilt rpds-py wheel to avoid needing a Rust toolchain to build it.
+    poetry-pip-extra-args: ["--only-binary", "rpds-py"]
 
 requires:
   s3-credentials:
     interface: s3
+    limit: 1
+  oauth:
+    interface: oauth
     limit: 1
 
 actions:
@@ -56,3 +61,19 @@ actions:
     description: |
       Write, list, read and delete an object in the bucket shared over the s3 relation,
       using only the connection information found in the relation.
+  test-polaris:
+    description: |
+      Get a token from the identity platform with the client credentials received over the
+      oauth relation, and use it to request the configuration of a Polaris catalog.
+    params:
+      url:
+        type: string
+        description: Base URL of Polaris, e.g. http://10.152.183.10:8080.
+      realm:
+        type: string
+        default: POLARIS
+        description: Polaris realm to use.
+      catalog:
+        type: string
+        description: Name of the catalog to request the configuration of.
+    required: [url, catalog]
